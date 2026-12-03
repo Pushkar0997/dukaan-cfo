@@ -1,0 +1,411 @@
+openapi: 3.1.0
+info:
+  title: DukaanCFO API
+  version: 0.1.0
+  summary: Voice + Vision margin-leak detector and WhatsApp clearance engine for Pune micro-merchants.
+  description: |
+    Frozen Phase 0 OpenAPI 3.1 contract for Build with Gemini: Pune Metro Edition (Dec 5, 2026).
+    All financial arithmetic fields (price_delta_pct, overcharge_inr, summary_metrics) are
+    deterministically computed and verified in Python after structured extraction by gemini-4-hydrogen.
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+  - url: https://{service-host}
+    description: Google Cloud Run single-container deployment
+    variables:
+      service-host:
+        default: dukaan-cfo.run.app
+
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Service health check
+      responses:
+        "200":
+          description: Service is reachable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /api/v1/ledger:
+    get:
+      operationId: getBaselineLedger
+      summary: Get pre-seeded Pune kirana baseline SKU prices and historical invoices
+      responses:
+        "200":
+          description: Baseline SKU catalog and recent invoice history
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LedgerResponse"
+
+  /api/v1/analyze-slip:
+    post:
+      operationId: analyzeSupplierSlip
+      summary: Analyze handwritten supplier slip photo and optional voice note
+      description: |
+        Accepts a handwritten supplier bill image (max 10 MB) and optional merchant voice note
+        (max 5 MB). Uses gemini-4-hydrogen (structured JSON output) for multimodal extraction
+        and context fusion, followed by deterministic Python margin math verification.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required:
+                - bill_image
+              properties:
+                bill_image:
+                  type: string
+                  format: binary
+                  description: Handwritten supplier parchi photo (JPEG, PNG, WEBP; max 10 MB).
+                voice_note:
+                  type: string
+                  format: binary
+                  description: Optional Marathi/Hindi/Hinglish/English voice note (MP3, WAV, OGG, M4A, WEBM; max 5 MB).
+                shop_language:
+                  $ref: "#/components/schemas/ShopLanguage"
+      responses:
+        "200":
+          description: Verified margin-leak analysis and actionable WhatsApp drafts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AnalyzeSlipResponse"
+        "400":
+          description: Invalid file type or malformed multipart payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "413":
+          description: Uploaded image (> 10 MB) or audio (> 5 MB) exceeds contract size limit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Upstream Gemini inference failed after bounded retries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Upstream Gemini gateway timed out (30s contract limit)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+  /api/v1/generate-poster:
+    post:
+      operationId: generatePromoPoster
+      summary: Generate a WhatsApp-ready Marathi/Hinglish flash-sale poster
+      description: Calls gemini-nano-banana-2.1 via backend/gateway/gemini_client.py.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GeneratePosterRequest"
+      responses:
+        "200":
+          description: Generated WhatsApp promo poster image
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GeneratePosterResponse"
+        "400":
+          description: Invalid poster request payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "502":
+          description: Upstream image generation failed after bounded retries
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+        "504":
+          description: Upstream image generation timed out (30s contract limit)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
+components:
+  schemas:
+    ShopLanguage:
+      type: string
+      enum: ["mr", "hi", "en", "hinglish"]
+      default: "hinglish"
+
+    HealthResponse:
+      type: object
+      required: [status, service, phase]
+      properties:
+        status:
+          type: string
+          const: "ok"
+        service:
+          type: string
+          const: "dukaan-cfo"
+        phase:
+          type: string
+          examples: ["phase-0-dry-run", "live-v1"]
+
+    BaselineSku:
+      type: object
+      required:
+        - canonical_sku_id
+        - display_name
+        - aliases
+        - unit
+        - baseline_unit_price_inr
+        - category
+      properties:
+        canonical_sku_id:
+          type: string
+          examples: ["sunflower_oil_1l", "toor_dal_1kg", "basmati_rice_1kg", "amul_butter_100g", "milk_packet_500ml"]
+        display_name:
+          type: string
+          examples: ["Sunflower Oil 1L"]
+        aliases:
+          type: array
+          items:
+            type: string
+          examples: [["Surya Tel", "Fortune Oil 1L", "Tel 1L"]]
+        unit:
+          type: string
+          examples: ["1L", "1kg", "100g", "500ml", "packet"]
+        baseline_unit_price_inr:
+          type: number
+          minimum: 0
+          examples: [132.0]
+        category:
+          type: string
+          enum: ["oil_ghee", "pulses_grains", "dairy_perishable", "packaged_fmcg"]
+
+    HistoricalInvoice:
+      type: object
+      required:
+        - invoice_id
+        - date_iso
+        - supplier_name
+        - total_inr
+        - leakage_detected_inr
+      properties:
+        invoice_id:
+          type: string
+        date_iso:
+          type: string
+          format: date
+        supplier_name:
+          type: string
+        total_inr:
+          type: number
+          minimum: 0
+        leakage_detected_inr:
+          type: number
+          minimum: 0
+
+    LedgerResponse:
+      type: object
+      required: [shop_name, city, currency, baseline_skus, historical_invoices]
+      properties:
+        shop_name:
+          type: string
+          examples: ["Shree Ganesh Kirana & General Stores"]
+        city:
+          type: string
+          examples: ["Pune"]
+        currency:
+          type: string
+          const: "INR"
+        baseline_skus:
+          type: array
+          items:
+            $ref: "#/components/schemas/BaselineSku"
+        historical_invoices:
+          type: array
+          items:
+            $ref: "#/components/schemas/HistoricalInvoice"
+
+    ExtractedItem:
+      type: object
+      required:
+        - sku_name
+        - canonical_sku_id
+        - quantity
+        - unit
+        - billed_unit_price_inr
+        - baseline_unit_price_inr
+        - price_delta_pct
+        - overcharge_inr
+        - confidence
+      properties:
+        sku_name:
+          type: string
+        canonical_sku_id:
+          type: ["string", "null"]
+        quantity:
+          type: number
+          exclusiveMinimum: 0
+        unit:
+          type: string
+        billed_unit_price_inr:
+          type: number
+          minimum: 0
+        baseline_unit_price_inr:
+          type: ["number", "null"]
+          minimum: 0
+        price_delta_pct:
+          type: ["number", "null"]
+          description: "Deterministically computed in Python: ((billed - baseline) / baseline) * 100."
+        overcharge_inr:
+          type: number
+          minimum: 0
+          description: "Deterministically computed in Python: max(0, (billed - baseline) * quantity)."
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    MarginAlert:
+      type: object
+      required: [severity, category, rupee_impact, plain_explanation]
+      properties:
+        severity:
+          type: string
+          enum: ["high", "medium", "low"]
+        category:
+          type: string
+          enum: ["price_creep", "expiry_risk", "udhaar_leak"]
+        rupee_impact:
+          type: number
+          minimum: 0
+        plain_explanation:
+          type: string
+
+    WhatsAppActions:
+      type: object
+      required:
+        - customer_flash_sale_text
+        - customer_wa_deeplink
+        - supplier_pushback_text
+      properties:
+        customer_flash_sale_text:
+          type: string
+        customer_wa_deeplink:
+          type: string
+          format: uri
+          pattern: "^https://wa\\.me/\\?text="
+        supplier_pushback_text:
+          type: string
+
+    SummaryMetrics:
+      type: object
+      required:
+        - total_bill_inr
+        - total_leakage_detected_inr
+        - monthly_projected_savings_inr
+      properties:
+        total_bill_inr:
+          type: number
+          minimum: 0
+        total_leakage_detected_inr:
+          type: number
+          minimum: 0
+        monthly_projected_savings_inr:
+          type: number
+          minimum: 0
+
+    AnalyzeSlipResponse:
+      type: object
+      required:
+        - extracted_items
+        - voice_context_summary
+        - margin_alerts
+        - whatsapp_actions
+        - summary_metrics
+      properties:
+        extracted_items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExtractedItem"
+        voice_context_summary:
+          type: string
+        margin_alerts:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarginAlert"
+        whatsapp_actions:
+          $ref: "#/components/schemas/WhatsAppActions"
+        summary_metrics:
+          $ref: "#/components/schemas/SummaryMetrics"
+
+    PosterItem:
+      type: object
+      required: [name, offer_price_inr]
+      properties:
+        name:
+          type: string
+        mrp_inr:
+          type: ["number", "null"]
+          minimum: 0
+        offer_price_inr:
+          type: number
+          minimum: 0
+        unit:
+          type: string
+
+    GeneratePosterRequest:
+      type: object
+      required: [offer_headline, items, language, shop_name]
+      properties:
+        offer_headline:
+          type: string
+          minLength: 3
+          maxLength: 120
+        items:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/PosterItem"
+        language:
+          $ref: "#/components/schemas/ShopLanguage"
+        shop_name:
+          type: string
+          minLength: 2
+          maxLength: 80
+
+    GeneratePosterResponse:
+      type: object
+      required: [image_base64, mime_type, image_data_url, model_used]
+      properties:
+        image_base64:
+          type: string
+          description: Base64-encoded PNG/JPEG poster generated by gemini-nano-banana-2.1.
+        mime_type:
+          type: string
+          examples: ["image/png", "image/jpeg"]
+        image_data_url:
+          type: string
+          description: Ready-to-render data URI for immediate frontend preview and download.
+        model_used:
+          type: string
+          const: "gemini-nano-banana-2.1"
+
+    ErrorResponse:
+      type: object
+      required: [error_code, message]
+      properties:
+        error_code:
+          type: string
+        message:
+          type: string
