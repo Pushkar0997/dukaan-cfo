@@ -11,5 +11,8 @@ __pycache__
 .ruff_cache
 tests
 fixtures
+scripts
 frontend/node_modules
+frontend/dist
+frontend/.vite
 *.log

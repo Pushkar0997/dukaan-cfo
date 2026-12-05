@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+:root {
+  --surface-ground: #faf6ee;
+  --surface-card: #fffdf9;
+  --surface-recessed: #f2ece0;
+  --ink-primary: #1c1917;
+  --ink-secondary: #57534e;
+  --border-hairline: #e2d9c8;
+  --accent-saffron: #c84b17;
+  --accent-saffron-hover: #a83b0f;
+  --status-green: #15803d;
+  --status-red: #b91c1c;
+  --status-amber: #b45309;
+  --font-display: "Fraunces", Georgia, Cambria, serif;
+  --font-body: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", Consolas, monospace;
+}
+
+body {
+  font-family: var(--font-body);
+  background-color: var(--surface-ground);
+  color: var(--ink-primary);
+  line-height: 1.55;
+  overflow-x: hidden;
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.ledger-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+}
+
+.ledger-recessed {
+  background-color: var(--surface-recessed);
+  border: 1px solid var(--border-hairline);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
