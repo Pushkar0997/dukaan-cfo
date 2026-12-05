@@ -6,12 +6,13 @@ ShopLanguage = Literal["mr", "hi", "en", "hinglish"]
 SkuCategory = Literal["oil_ghee", "pulses_grains", "dairy_perishable", "packaged_fmcg"]
 AlertSeverity = Literal["high", "medium", "low"]
 AlertCategory = Literal["price_creep", "expiry_risk", "udhaar_leak"]
+PosterSource = Literal["gemini-nano-banana-2.1", "fallback_svg"]
 
 
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     service: Literal["dukaan-cfo"] = "dukaan-cfo"
-    phase: str = "live-v1"
+    phase: str = "phase-1-live"
 
 
 class BaselineSku(BaseModel):
@@ -41,7 +42,7 @@ class LedgerResponse(BaseModel):
 
 class ExtractedItem(BaseModel):
     sku_name: str
-    canonical_sku_id: str | None
+    canonical_sku_id: str | None = None
     quantity: float = Field(gt=0)
     unit: str
     billed_unit_price_inr: float = Field(ge=0)
@@ -62,6 +63,7 @@ class WhatsAppActions(BaseModel):
     customer_flash_sale_text: str
     customer_wa_deeplink: str
     supplier_pushback_text: str
+    supplier_wa_deeplink: str
 
 
 class SummaryMetrics(BaseModel):
@@ -82,7 +84,7 @@ class PosterItem(BaseModel):
     name: str
     mrp_inr: float | None = Field(default=None, ge=0)
     offer_price_inr: float = Field(ge=0)
-    unit: str | None = None
+    unit: str = ""
 
 
 class GeneratePosterRequest(BaseModel):
@@ -96,7 +98,8 @@ class GeneratePosterResponse(BaseModel):
     image_base64: str
     mime_type: str
     image_data_url: str
-    model_used: Literal["gemini-nano-banana-2.1"] = "gemini-nano-banana-2.1"
+    model_used: str = "gemini-nano-banana-2.1"
+    poster_source: PosterSource = "gemini-nano-banana-2.1"
 
 
 class ErrorResponse(BaseModel):
@@ -104,22 +107,46 @@ class ErrorResponse(BaseModel):
     message: str
 
 
-class RawExtractedItem(BaseModel):
-    """Structured item extracted directly by gemini-4-hydrogen before math verification."""
+class GeminiRawItem(BaseModel):
+    sku_name: str = Field(description="Exact item name written on the supplier slip.")
+    canonical_sku_id: str | None = Field(
+        default=None,
+        description="Closest canonical_sku_id from baseline ledger, or null if confidence < 0.65.",
+    )
+    quantity: float = Field(gt=0, description="Observed quantity in baseline unit.")
+    unit: str = Field(description="Normalized unit such as 1L, 1kg, 500g, 500ml, packet.")
+    billed_unit_price_inr: float = Field(
+        ge=0, description="Per-unit billed price in INR extracted from the slip."
+    )
+    confidence: float = Field(
+        ge=0, le=1, description="Honest OCR legibility confidence between 0.0 and 1.0."
+    )
 
-    sku_name: str
-    canonical_sku_id: str | None = None
-    quantity: float = Field(gt=0)
-    unit: str
-    billed_unit_price_inr: float = Field(ge=0)
-    confidence: float = Field(ge=0, le=1)
+
+class GeminiRawAlert(BaseModel):
+    severity: AlertSeverity
+    category: AlertCategory
+    rupee_impact: float = Field(ge=0)
+    plain_explanation: str
 
 
-class RawSlipExtraction(BaseModel):
-    """Structured JSON output schema returned by gemini-4-hydrogen."""
-
-    extracted_items: list[RawExtractedItem]
-    voice_context_summary: str = ""
-    margin_alerts: list[MarginAlert] = Field(default_factory=list)
-    customer_flash_sale_text: str
-    supplier_pushback_text: str
+class GeminiExtractionOutput(BaseModel):
+    supplier_name: str = Field(
+        default="Local Wholesale Supplier",
+        description="Supplier or distributor name if visible on the parchi.",
+    )
+    extracted_items: list[GeminiRawItem]
+    voice_context_summary: str = Field(
+        default="",
+        description="1-2 sentence summary of voice note intent in shop_language, or empty string.",
+    )
+    alert_candidates: list[GeminiRawAlert] = Field(
+        default_factory=list,
+        description="Grounded expiry_risk, udhaar_leak, or price_creep alerts.",
+    )
+    customer_flash_sale_text: str = Field(
+        description="Warm, natural WhatsApp clearance offer under 320 chars in shop_language."
+    )
+    supplier_pushback_text: str = Field(
+        description="Polite-but-firm WhatsApp rate dispute message to supplier in shop_language."
+    )

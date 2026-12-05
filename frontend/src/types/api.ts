@@ -6,9 +6,6 @@ export type SkuCategory =
   | "dairy_perishable"
   | "packaged_fmcg";
 
-export type AlertSeverity = "high" | "medium" | "low";
-export type AlertCategory = "price_creep" | "expiry_risk" | "udhaar_leak";
-
 export interface BaselineSku {
   canonical_sku_id: string;
   display_name: string;
@@ -47,8 +44,8 @@ export interface ExtractedItem {
 }
 
 export interface MarginAlert {
-  severity: AlertSeverity;
-  category: AlertCategory;
+  severity: "high" | "medium" | "low";
+  category: "price_creep" | "expiry_risk" | "udhaar_leak";
   rupee_impact: number;
   plain_explanation: string;
 }
@@ -57,6 +54,7 @@ export interface WhatsAppActions {
   customer_flash_sale_text: string;
   customer_wa_deeplink: string;
   supplier_pushback_text: string;
+  supplier_wa_deeplink: string;
 }
 
 export interface SummaryMetrics {
@@ -91,10 +89,16 @@ export interface GeneratePosterResponse {
   image_base64: string;
   mime_type: string;
   image_data_url: string;
-  model_used: "gemini-nano-banana-2.1";
+  model_used: string;
+  poster_source: "gemini-nano-banana-2.1" | "fallback_svg";
 }
 
-export interface ErrorResponse {
-  error_code: string;
-  message: string;
+export interface SampleBillPreset {
+  id: string;
+  shortTitle: string;
+  subtitle: string;
+  imageUrl: string;
+  fileName: string;
+  defaultLanguage: ShopLanguage;
+  contextNote: string;
 }

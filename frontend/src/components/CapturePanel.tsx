@@ -1,235 +1,386 @@
 import { useEffect, useRef, useState } from "react";
-import { Camera, Loader2, Mic, Sparkles, Square, Upload, X } from "lucide-react";
-
+import {
+  Camera,
+  CheckCircle2,
+  Loader2,
+  Mic,
+  Square,
+  Trash2,
+  Upload,
+} from "lucide-react";
 import type { ShopLanguage } from "../types/api";
 
 interface CapturePanelProps {
-  language: ShopLanguage;
+  selectedFile: File | null;
+  previewUrl: string | null;
+  voiceBlob: Blob | null;
+  voiceUrl: string | null;
+  shopLanguage: ShopLanguage;
+  contextNote: string;
+  isAnalyzing: boolean;
+  loadingStage: number;
+  onFileSelect: (file: File | null) => void;
+  onVoiceChange: (blob: Blob | null, url: string | null) => void;
   onLanguageChange: (lang: ShopLanguage) => void;
-  onAnalyze: (billImage: File, voiceNote: File | null) => Promise<void>;
-  isLoading: boolean;
+  onContextNoteChange: (note: string) => void;
+  onSubmitAudit: () => void;
 }
 
-const LANGUAGES: ReadonlyArray<{ id: ShopLanguage; label: string }> = [
-  { id: "hinglish", label: "Hinglish" },
-  { id: "mr", label: "मराठी" },
-  { id: "hi", label: "हिंदी" },
-  { id: "en", label: "English" },
+const LANGUAGES: Array<{ code: ShopLanguage; label: string; native: string }> = [
+  { code: "mr", label: "Marathi", native: "मराठी" },
+  { code: "hinglish", label: "Hinglish", native: "Pune Mix" },
+  { code: "hi", label: "Hindi", native: "हिन्दी" },
+  { code: "en", label: "English", native: "EN" },
+];
+
+const LOADING_STEPS = [
+  "Reading handwritten parchi...",
+  "Fusing voice note & context...",
+  "Verifying ₹ margin math...",
 ];
 
 export function CapturePanel({
-  language,
+  selectedFile,
+  previewUrl,
+  voiceBlob,
+  voiceUrl,
+  shopLanguage,
+  contextNote,
+  isAnalyzing,
+  loadingStage,
+  onFileSelect,
+  onVoiceChange,
   onLanguageChange,
-  onAnalyze,
-  isLoading,
+  onContextNoteChange,
+  onSubmitAudit,
 }: CapturePanelProps) {
-  const [billFile, setBillFile] = useState<File | null>(null);
-  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
-  const [voiceFile, setVoiceFile] = useState<File | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordError, setRecordError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
 
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<BlobPart[]>([]);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordSeconds, setRecordSeconds] = useState(0);
+  const [micError, setMicError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!billFile) {
-      setPreviewUrl(null);
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearInterval(timerRef.current);
+      }
+      if (recorderRef.current && recorderRef.current.state === "recording") {
+        recorderRef.current.stop();
+      }
+    };
+  }, []);
+
+  async function startRecording() {
+    setMicError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setMicError("Microphone API is unavailable in this browser. Type a quick note below instead.");
       return;
     }
-    const url = URL.createObjectURL(billFile);
-    setPreviewUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [billFile]);
-
-  const handleBillSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
-    if (file) {
-      setBillFile(file);
-    }
-  };
-
-  const handleVoiceSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
-    if (file) {
-      setVoiceFile(file);
-      setRecordError(null);
-    }
-  };
-
-  const toggleRecording = async () => {
-    setRecordError(null);
-    if (isRecording) {
-      mediaRecorderRef.current?.stop();
-      setIsRecording(false);
-      return;
-    }
-
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setRecordError("Mic recording not supported in this browser. Upload an audio clip instead.");
-      return;
-    }
-
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
-      chunksRef.current = [];
+      const preferredMime = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "";
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
 
-      recorder.ondataavailable = (ev: BlobEvent) => {
+      chunksRef.current = [];
+      recorder.ondataavailable = (ev) => {
         if (ev.data.size > 0) {
           chunksRef.current.push(ev.data);
         }
       };
-
       recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
         const mimeType = recorder.mimeType || "audio/webm";
-        const blob = new Blob(chunksRef.current, { type: mimeType });
-        const recordedFile = new File([blob], "voice_note.webm", { type: mimeType });
-        setVoiceFile(recordedFile);
-        stream.getTracks().forEach((track) => track.stop());
+        const recorded = new Blob(chunksRef.current, { type: mimeType });
+        const objectUrl = URL.createObjectURL(recorded);
+        onVoiceChange(recorded, objectUrl);
       };
 
-      mediaRecorderRef.current = recorder;
+      recorderRef.current = recorder;
       recorder.start();
       setIsRecording(true);
+      setRecordSeconds(0);
+      timerRef.current = window.setInterval(() => {
+        setRecordSeconds((s) => s + 1);
+      }, 1000);
     } catch {
-      setRecordError("Microphone permission denied. You can still upload an audio file.");
+      setMicError("Microphone permission denied. You can still upload a bill or add a quick note.");
     }
-  };
+  }
 
-  const handleSubmit = async () => {
-    if (!billFile || isLoading) return;
-    await onAnalyze(billFile, voiceFile);
-  };
+  function stopRecording() {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (recorderRef.current && recorderRef.current.state === "recording") {
+      recorderRef.current.stop();
+    }
+    setIsRecording(false);
+  }
+
+  function handleClearVoice() {
+    if (voiceUrl) {
+      URL.revokeObjectURL(voiceUrl);
+    }
+    onVoiceChange(null, null);
+    setRecordSeconds(0);
+  }
+
+  function formatSeconds(sec: number): string {
+    const mins = Math.floor(sec / 60);
+    const rem = sec % 60;
+    return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+  }
 
   return (
-    <section className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm sm:p-5">
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold text-stone-900">1. Snap Parchi &amp; Speak</h2>
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Output language">
+    <section
+      aria-label="Bill and voice capture panel"
+      className="ledger-card flex flex-col gap-4 rounded-2xl p-4 sm:p-5"
+    >
+      <div>
+        <h2 className="font-display text-lg font-bold text-[#1C1917]">
+          1. Capture Supplier Parchi
+        </h2>
+        <p className="mt-0.5 text-xs text-[#57534E]">
+          Snap handwritten Marathi, Hindi, or English wholesale bills (JPEG/PNG/WEBP, max 10 MB)
+        </p>
+      </div>
+
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        aria-label="Upload or capture supplier bill photo"
+        className="sr-only"
+        onChange={(e) => {
+          const picked = e.target.files?.[0] ?? null;
+          onFileSelect(picked);
+        }}
+      />
+
+      {previewUrl ? (
+        <div className="relative overflow-hidden rounded-xl border border-[#E2D9C8] bg-[#F2ECE0]">
+          <img
+            src={previewUrl}
+            alt="Selected supplier bill preview"
+            className="max-h-72 w-full object-contain bg-[#EAE2D3]"
+          />
+          <div className="flex items-center justify-between gap-2 border-t border-[#E2D9C8] bg-[#FFFDF9] px-3 py-2">
+            <div className="min-w-0">
+              <p className="truncate text-xs font-semibold text-[#1C1917]">
+                {selectedFile?.name ?? "Supplier bill image"}
+              </p>
+              <p className="font-mono-num text-[11px] text-[#57534E]">
+                {selectedFile ? `${(selectedFile.size / 1024).toFixed(0)} KB` : "Ready"}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[38px] rounded-lg border border-[#E2D9C8] bg-[#FAF6EE] px-2.5 text-xs font-semibold text-[#1C1917] hover:border-[#C84B17]"
+              >
+                Replace
+              </button>
+              <button
+                type="button"
+                aria-label="Remove bill image"
+                onClick={() => {
+                  onFileSelect(null);
+                  if (fileInputRef.current) {
+                    fileInputRef.current.value = "";
+                  }
+                }}
+                className="flex min-h-[38px] min-w-[38px] items-center justify-center rounded-lg border border-[#FECACA] bg-[#FEF2F2] text-[#B91C1C] hover:bg-[#FEE2E2]"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          className="flex min-h-[148px] w-full flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#D3C7B2] bg-[#FAF6EE] px-4 py-6 text-center transition-colors hover:border-[#C84B17] hover:bg-[#FFF5F0] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B17]"
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-[#C84B17] text-[#FAF6EE]">
+            <Camera className="h-5 w-5" />
+          </span>
+          <span className="text-sm font-bold text-[#1C1917]">
+            Snap / Upload Bill Photo
+          </span>
+          <span className="inline-flex items-center gap-1 text-xs text-[#57534E]">
+            <Upload className="h-3.5 w-3.5" />
+            Opens rear camera on mobile or file picker on desktop
+          </span>
+        </button>
+      )}
+
+      <div className="rounded-xl border border-[#E2D9C8] bg-[#FAF6EE] p-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#1C1917]">
+              2. Optional Voice Note (Native Audio)
+            </h3>
+            <p className="text-[11px] text-[#57534E]">
+              Speak expiring milk/curd stock or pending udhaar in Marathi/Hindi
+            </p>
+          </div>
+          {isRecording && (
+            <span className="font-mono-num rounded-full bg-[#FEF2F2] px-2.5 py-1 text-xs font-bold text-[#B91C1C] border border-[#FECACA]">
+              REC {formatSeconds(recordSeconds)}
+            </span>
+          )}
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {!isRecording ? (
+            <button
+              type="button"
+              onClick={startRecording}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#1C1917] bg-[#1C1917] px-3.5 py-2 text-xs font-semibold text-[#FAF6EE] transition-colors hover:bg-[#332E2A]"
+            >
+              <Mic className="h-4 w-4 text-[#F59E0B]" />
+              {voiceBlob ? "Record New Note" : "Record Voice Note (5-15s)"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={stopRecording}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-[#B91C1C] bg-[#B91C1C] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#991B1B]"
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+              Stop Recording ({formatSeconds(recordSeconds)})
+            </button>
+          )}
+
+          {voiceBlob && (
+            <button
+              type="button"
+              onClick={handleClearVoice}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#E2D9C8] bg-[#FFFDF9] px-3 py-2 text-xs font-semibold text-[#57534E] hover:text-[#B91C1C]"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Clear Audio
+            </button>
+          )}
+        </div>
+
+        {micError && (
+          <p className="mt-2 text-xs font-medium text-[#B45309]">{micError}</p>
+        )}
+
+        {voiceUrl && (
+          <div className="mt-3">
+            <audio controls src={voiceUrl} className="h-9 w-full" />
+          </div>
+        )}
+
+        <div className="mt-3">
+          <label
+            htmlFor="shopkeeper-note"
+            className="block text-[11px] font-semibold text-[#57534E]"
+          >
+            Quick Context Note (optional — auto-filled for sample presets)
+          </label>
+          <textarea
+            id="shopkeeper-note"
+            rows={2}
+            value={contextNote}
+            onChange={(e) => onContextNoteChange(e.target.value)}
+            placeholder="e.g., 10 dahi cups expiring tonight at 9 PM, Kulkarni udhaar ₹1,850 pending..."
+            className="mt-1 w-full rounded-lg border border-[#D8CEBC] bg-[#FFFDF9] px-3 py-2 text-xs text-[#1C1917] placeholder:text-[#8A8277] focus:border-[#C84B17] focus:outline-none"
+          />
+        </div>
+      </div>
+
+      <div>
+        <span className="block text-xs font-bold uppercase tracking-wider text-[#1C1917]">
+          3. Alert &amp; WhatsApp Language
+        </span>
+        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
           {LANGUAGES.map((lang) => {
-            const active = language === lang.id;
+            const selected = shopLanguage === lang.code;
             return (
               <button
-                key={lang.id}
+                key={lang.code}
                 type="button"
-                onClick={() => onLanguageChange(lang.id)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition ${
-                  active
-                    ? "bg-[#D9531E] text-white shadow-xs"
-                    : "bg-stone-100 text-stone-700 hover:bg-stone-200"
+                onClick={() => onLanguageChange(lang.code)}
+                className={`min-h-[44px] rounded-xl border px-2.5 py-1.5 text-center transition-colors ${
+                  selected
+                    ? "border-[#C84B17] bg-[#C84B17] text-[#FAF6EE]"
+                    : "border-[#E2D9C8] bg-[#FAF6EE] text-[#1C1917] hover:border-[#C84B17]"
                 }`}
               >
-                {lang.label}
+                <span className="block text-xs font-bold">{lang.label}</span>
+                <span
+                  className={`block text-[10px] ${
+                    selected ? "text-[#FDE6DC]" : "text-[#57534E]"
+                  }`}
+                >
+                  {lang.native}
+                </span>
               </button>
             );
           })}
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="group flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-stone-300 bg-[#FAF6EE]/70 p-4 text-center transition hover:border-[#D9531E]">
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            capture="environment"
-            onChange={handleBillSelect}
-            className="hidden"
-          />
-          {previewUrl ? (
-            <div className="relative w-full">
-              <img
-                src={previewUrl}
-                alt="Supplier slip preview"
-                className="mx-auto max-h-40 rounded-lg object-contain"
-              />
-              <span className="mt-2 block truncate text-xs font-medium text-stone-700">
-                {billFile?.name}
-              </span>
-            </div>
-          ) : (
-            <>
-              <div className="mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-[#D9531E]/10 text-[#D9531E]">
-                <Camera className="h-5 w-5" />
-              </div>
-              <span className="text-sm font-semibold text-stone-900">Upload / Snap Parchi</span>
-              <span className="mt-0.5 text-xs text-stone-500">
-                Handwritten Marathi/Hinglish bill (max 10 MB)
-              </span>
-            </>
-          )}
-        </label>
-
-        <div className="flex flex-col justify-between rounded-xl border border-stone-200 bg-[#FAF6EE]/50 p-4">
-          <div>
-            <p className="text-sm font-semibold text-stone-900">Optional Voice Note</p>
-            <p className="mt-0.5 text-xs text-stone-500">
-              Mention expiring milk/paneer or overdue udhaar (max 5 MB).
-            </p>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => void toggleRecording()}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition ${
-                isRecording
-                  ? "bg-red-600 text-white"
-                  : "bg-stone-900 text-white hover:bg-stone-800"
-              }`}
-            >
-              {isRecording ? <Square className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
-              {isRecording ? "Stop Recording" : "Record Voice"}
-            </button>
-
-            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50">
-              <Upload className="h-3.5 w-3.5" />
-              Audio File
-              <input
-                type="file"
-                accept="audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/x-m4a,audio/webm"
-                onChange={handleVoiceSelect}
-                className="hidden"
-              />
-            </label>
-          </div>
-
-          {voiceFile && (
-            <div className="mt-2.5 flex items-center justify-between rounded-lg bg-emerald-50 px-2.5 py-1.5 text-xs text-emerald-800">
-              <span className="truncate font-medium">{voiceFile.name}</span>
-              <button
-                type="button"
-                onClick={() => setVoiceFile(null)}
-                aria-label="Remove voice note"
-                className="ml-2 text-emerald-700 hover:text-emerald-950"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          )}
-
-          {recordError && <p className="mt-2 text-xs text-red-600">{recordError}</p>}
-        </div>
-      </div>
-
       <button
         type="button"
-        disabled={!billFile || isLoading}
-        onClick={() => void handleSubmit()}
-        className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-[#D9531E] px-4 py-3 text-sm font-semibold text-white shadow-xs transition hover:bg-[#bf4516] disabled:cursor-not-allowed disabled:bg-stone-300"
+        disabled={!selectedFile || isAnalyzing}
+        onClick={onSubmitAudit}
+        className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-[#C84B17] px-4 py-3 text-sm font-bold text-[#FAF6EE] shadow-sm transition-colors hover:bg-[#A83B0F] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C84B17] disabled:cursor-not-allowed disabled:bg-[#C7BEB0]"
       >
-        {isLoading ? (
+        {isAnalyzing ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin" />
-            Checking Margin Leaks with Gemini...
+            {LOADING_STEPS[loadingStage] ?? LOADING_STEPS[0]}
           </>
         ) : (
-          <>
-            <Sparkles className="h-4 w-4" />
-            Detect Overcharges &amp; Draft WhatsApp Actions
-          </>
+          "Audit Bill with Gemini 4 Hydrogen"
         )}
       </button>
+
+      {isAnalyzing && (
+        <ol className="space-y-1.5 rounded-xl border border-[#E2D9C8] bg-[#FAF6EE] p-3">
+          {LOADING_STEPS.map((label, idx) => {
+            const done = idx < loadingStage;
+            const current = idx === loadingStage;
+            return (
+              <li
+                key={label}
+                className={`flex items-center gap-2 text-xs ${
+                  done
+                    ? "font-semibold text-[#15803D]"
+                    : current
+                      ? "font-bold text-[#C84B17]"
+                      : "text-[#8A8277]"
+                }`}
+              >
+                {done ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                ) : current ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+                ) : (
+                  <span className="h-3.5 w-3.5 shrink-0 rounded-full border border-[#D3C7B2]" />
+                )}
+                <span>{label}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
     </section>
   );
 }

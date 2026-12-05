@@ -1,17 +1,14 @@
 from pathlib import Path
 from typing import Annotated
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from backend.gateway.gemini_client import (
-    GeminiGateway,
-    GeminiTimeoutError,
-    GeminiUpstreamError,
-)
-from backend.models import (
+from backend.data.baseline_ledger import ledger_store
+from backend.gateway.gemini_client import GeminiGatewayError, gemini_gateway
+from backend.schemas import (
     AnalyzeSlipResponse,
     ErrorResponse,
     GeneratePosterRequest,
@@ -20,187 +17,185 @@ from backend.models import (
     LedgerResponse,
     ShopLanguage,
 )
-from backend.services.ledger_service import get_baseline_ledger
-from backend.services.math_guard import verify_and_assemble_analysis
+from backend.services.margin_engine import compute_verified_analysis
+
+load_dotenv()
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_AUDIO_BYTES = 5 * 1024 * 1024
 
-ALLOWED_IMAGE_MIMES = frozenset({"image/jpeg", "image/png", "image/webp"})
-ALLOWED_AUDIO_MIMES = frozenset(
-    {
-        "audio/mpeg",
-        "audio/mp3",
-        "audio/wav",
-        "audio/x-wav",
-        "audio/ogg",
-        "audio/mp4",
-        "audio/m4a",
-        "audio/x-m4a",
-        "audio/webm",
-    }
-)
-LANGUAGE_MAP: dict[str, ShopLanguage] = {
-    "mr": "mr",
-    "hi": "hi",
-    "en": "en",
-    "hinglish": "hinglish",
+ALLOWED_IMAGE_MIME_TYPES: dict[str, str] = {
+    "image/jpeg": "image/jpeg",
+    "image/jpg": "image/jpeg",
+    "image/png": "image/png",
+    "image/webp": "image/webp",
 }
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
-FRONTEND_DIST_DIR = REPO_ROOT / "frontend" / "dist"
+ALLOWED_AUDIO_MIME_TYPES: dict[str, str] = {
+    "audio/mpeg": "audio/mp3",
+    "audio/mp3": "audio/mp3",
+    "audio/wav": "audio/wav",
+    "audio/x-wav": "audio/wav",
+    "audio/ogg": "audio/ogg",
+    "audio/mp4": "audio/m4a",
+    "audio/m4a": "audio/m4a",
+    "audio/x-m4a": "audio/m4a",
+    "audio/webm": "audio/webm",
+}
+
+FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
+
+
+class ApiContractError(Exception):
+    def __init__(self, status_code: int, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.error_code = error_code
+        self.message = message
+
 
 app = FastAPI(title="DukaanCFO", version="0.1.0")
-gateway = GeminiGateway()
 
 
-def _error_response(status_code: int, error_code: str, message: str) -> JSONResponse:
-    payload = ErrorResponse(error_code=error_code, message=message)
-    return JSONResponse(status_code=status_code, content=payload.model_dump())
-
-
-@app.exception_handler(RequestValidationError)
-async def handle_validation_error(
-    _request: Request,
-    exc: RequestValidationError,
+@app.exception_handler(ApiContractError)
+async def handle_api_contract_error(
+    _request: Request, exc: ApiContractError
 ) -> JSONResponse:
-    first_error = exc.errors()[0] if exc.errors() else {"msg": "Invalid request payload."}
-    return _error_response(
-        status_code=400,
-        error_code="INVALID_REQUEST",
-        message=str(first_error.get("msg", "Invalid request payload.")),
-    )
+    payload = ErrorResponse(error_code=exc.error_code, message=exc.message)
+    return JSONResponse(status_code=exc.status_code, content=payload.model_dump())
 
 
-async def _read_and_validate_upload(
+@app.exception_handler(GeminiGatewayError)
+async def handle_gemini_gateway_error(
+    _request: Request, exc: GeminiGatewayError
+) -> JSONResponse:
+    payload = ErrorResponse(error_code=exc.error_code, message=exc.message)
+    return JSONResponse(status_code=exc.status_code, content=payload.model_dump())
+
+
+def _normalize_mime(raw_mime: str | None) -> str:
+    if not raw_mime:
+        return ""
+    return raw_mime.split(";")[0].strip().lower()
+
+
+async def _read_validated_upload(
     upload: UploadFile,
-    allowed_mimes: frozenset[str],
+    allowed_mimes: dict[str, str],
     max_bytes: int,
     label: str,
-) -> tuple[bytes, str] | JSONResponse:
-    mime_type = (upload.content_type or "").split(";")[0].strip().lower()
-    if mime_type not in allowed_mimes:
-        return _error_response(
+) -> tuple[bytes, str]:
+    normalized = _normalize_mime(upload.content_type)
+    if normalized not in allowed_mimes:
+        raise ApiContractError(
             status_code=400,
-            error_code="UNSUPPORTED_MEDIA_TYPE",
-            message=f"Unsupported {label} format: {mime_type or 'unknown'}.",
+            error_code=f"INVALID_{label.upper()}_TYPE",
+            message=f"Unsupported {label} content type: {upload.content_type or 'unknown'}.",
         )
     data = await upload.read()
     if not data:
-        return _error_response(
+        raise ApiContractError(
             status_code=400,
-            error_code="EMPTY_FILE",
+            error_code=f"EMPTY_{label.upper()}_UPLOAD",
             message=f"Uploaded {label} file is empty.",
         )
     if len(data) > max_bytes:
         limit_mb = max_bytes // (1024 * 1024)
-        return _error_response(
+        raise ApiContractError(
             status_code=413,
-            error_code="PAYLOAD_TOO_LARGE",
-            message=f"Uploaded {label} exceeds {limit_mb} MB limit.",
+            error_code=f"{label.upper()}_TOO_LARGE",
+            message=f"Uploaded {label} exceeds the {limit_mb} MB contract limit.",
         )
-    return data, mime_type
+    return data, allowed_mimes[normalized]
 
 
 @app.get("/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    return HealthResponse(status="ok", service="dukaan-cfo", phase="live-v1")
+    return HealthResponse(status="ok", service="dukaan-cfo", phase="phase-1-live")
 
 
 @app.get("/api/v1/ledger", response_model=LedgerResponse)
 def get_ledger() -> LedgerResponse:
-    return get_baseline_ledger()
+    return ledger_store.get_ledger_response()
 
 
-@app.post(
-    "/api/v1/analyze-slip",
-    response_model=AnalyzeSlipResponse,
-    responses={
-        400: {"model": ErrorResponse},
-        413: {"model": ErrorResponse},
-        502: {"model": ErrorResponse},
-        504: {"model": ErrorResponse},
-    },
-)
+@app.post("/api/v1/analyze-slip", response_model=AnalyzeSlipResponse)
 async def analyze_slip(
-    bill_image: Annotated[UploadFile, File(...)],
+    bill_image: Annotated[UploadFile, File()],
     voice_note: Annotated[UploadFile | None, File()] = None,
-    shop_language: Annotated[str, Form()] = "hinglish",
-) -> AnalyzeSlipResponse | JSONResponse:
-    validated_language = LANGUAGE_MAP.get(shop_language)
-    if validated_language is None:
-        return _error_response(
-            status_code=400,
-            error_code="INVALID_LANGUAGE",
-            message="shop_language must be one of: mr, hi, en, hinglish.",
-        )
-
-    image_result = await _read_and_validate_upload(
-        bill_image, ALLOWED_IMAGE_MIMES, MAX_IMAGE_BYTES, "bill_image"
+    shop_language: Annotated[ShopLanguage, Form()] = "hinglish",
+    context_note: Annotated[str | None, Form()] = None,
+) -> AnalyzeSlipResponse:
+    image_bytes, image_mime = await _read_validated_upload(
+        bill_image,
+        ALLOWED_IMAGE_MIME_TYPES,
+        MAX_IMAGE_BYTES,
+        "bill_image",
     )
-    if isinstance(image_result, JSONResponse):
-        return image_result
-    image_bytes, image_mime = image_result
-
-    voice_bytes: bytes | None = None
-    voice_mime: str | None = None
-    if voice_note is not None and voice_note.filename:
-        voice_result = await _read_and_validate_upload(
-            voice_note, ALLOWED_AUDIO_MIMES, MAX_AUDIO_BYTES, "voice_note"
+    audio_bytes: bytes | None = None
+    audio_mime: str | None = None
+    if voice_note is not None and (voice_note.filename or voice_note.content_type):
+        audio_bytes, audio_mime = await _read_validated_upload(
+            voice_note,
+            ALLOWED_AUDIO_MIME_TYPES,
+            MAX_AUDIO_BYTES,
+            "voice_note",
         )
-        if isinstance(voice_result, JSONResponse):
-            return voice_result
-        voice_bytes, voice_mime = voice_result
 
-    ledger = get_baseline_ledger()
-    try:
-        raw_extraction = await gateway.analyze_slip(
-            bill_image_bytes=image_bytes,
-            bill_mime_type=image_mime,
-            baseline_skus=ledger.baseline_skus,
-            shop_language=validated_language,
-            voice_note_bytes=voice_bytes,
-            voice_mime_type=voice_mime,
-        )
-    except GeminiTimeoutError as exc:
-        return _error_response(504, "UPSTREAM_TIMEOUT", str(exc))
-    except GeminiUpstreamError as exc:
-        return _error_response(502, "UPSTREAM_INFERENCE_ERROR", str(exc))
-
-    return verify_and_assemble_analysis(raw_extraction, ledger.baseline_skus)
+    baseline_skus = ledger_store.get_baseline_skus()
+    raw_output = gemini_gateway.analyze_multimodal_slip(
+        image_bytes=image_bytes,
+        image_mime=image_mime,
+        audio_bytes=audio_bytes,
+        audio_mime=audio_mime,
+        shop_language=shop_language,
+        baseline_skus=baseline_skus,
+        context_note=context_note,
+    )
+    response = compute_verified_analysis(raw_output, baseline_skus, shop_language)
+    ledger_store.record_analyzed_invoice(
+        supplier_name=raw_output.supplier_name,
+        total_inr=response.summary_metrics.total_bill_inr,
+        leakage_detected_inr=response.summary_metrics.total_leakage_detected_inr,
+    )
+    return response
 
 
-@app.post(
-    "/api/v1/generate-poster",
-    response_model=GeneratePosterResponse,
-    responses={
-        400: {"model": ErrorResponse},
-        502: {"model": ErrorResponse},
-        504: {"model": ErrorResponse},
-    },
-)
-async def generate_poster(
-    payload: GeneratePosterRequest,
-) -> GeneratePosterResponse | JSONResponse:
-    try:
-        return await gateway.generate_poster(payload)
-    except GeminiTimeoutError as exc:
-        return _error_response(504, "UPSTREAM_TIMEOUT", str(exc))
-    except GeminiUpstreamError as exc:
-        return _error_response(502, "UPSTREAM_IMAGE_ERROR", str(exc))
+@app.post("/api/v1/generate-poster", response_model=GeneratePosterResponse)
+def generate_poster(payload: GeneratePosterRequest) -> GeneratePosterResponse:
+    return gemini_gateway.generate_promo_poster(
+        offer_headline=payload.offer_headline,
+        items=payload.items,
+        language=payload.language,
+        shop_name=payload.shop_name,
+    )
 
 
-def _mount_frontend_if_built(application: FastAPI) -> None:
-    index_file = FRONTEND_DIST_DIR / "index.html"
-    assets_dir = FRONTEND_DIST_DIR / "assets"
-    if not index_file.is_file():
+def _mount_frontend_bundle(application: FastAPI) -> None:
+    if not FRONTEND_DIST_DIR.exists():
         return
-    if assets_dir.is_dir():
+    assets_dir = FRONTEND_DIST_DIR / "assets"
+    if assets_dir.exists():
         application.mount("/assets", StaticFiles(directory=assets_dir), name="assets")
+    samples_dir = FRONTEND_DIST_DIR / "samples"
+    if samples_dir.exists():
+        application.mount("/samples", StaticFiles(directory=samples_dir), name="samples")
 
-    @application.get("/", include_in_schema=False)
-    def serve_index() -> FileResponse:
+    index_file = FRONTEND_DIST_DIR / "index.html"
+
+    @application.get("/", include_in_schema=False, response_model=None)
+    def serve_root() -> FileResponse:
+        return FileResponse(index_file)
+
+    @application.get("/{full_path:path}", include_in_schema=False, response_model=None)
+    def serve_spa_fallback(full_path: str) -> FileResponse | JSONResponse:
+        if full_path.startswith("api/"):
+            err = ErrorResponse(error_code="NOT_FOUND", message="API route not found.")
+            return JSONResponse(status_code=404, content=err.model_dump())
+        candidate = (FRONTEND_DIST_DIR / full_path).resolve()
+        if candidate.is_file() and FRONTEND_DIST_DIR.resolve() in candidate.parents:
+            return FileResponse(candidate)
         return FileResponse(index_file)
 
 
-_mount_frontend_if_built(app)
+_mount_frontend_bundle(app)
