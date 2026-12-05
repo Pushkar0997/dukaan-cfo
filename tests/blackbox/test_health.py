@@ -11,5 +11,5 @@ def test_health_contract() -> None:
     assert response.json() == {
         "status": "ok",
         "service": "dukaan-cfo",
-        "phase": "phase-0-dry-run",
+        "phase": "live-v1",
     }
