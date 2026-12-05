@@ -3,7 +3,8 @@
 **Voice & Vision Margin-Leak Agent for Pune's Local Merchants**  
 *Build with Gemini: Pune Metro Edition — Track: Local Business and Creator Tools*
 
-> **🚀 Live Prototype Built on Pune Metro Pink Line (Dec 5, 2026)**  
+> **🚀 Live on Google Cloud Run (`asia-south1`, Mumbai) — Built on Pune Metro Pink Line (Dec 5, 2026)**  
+> **Live App URL:** https://dukaan-cfo-718011761108.asia-south1.run.app  
 > Real end-to-end multimodal bill & voice auditing powered by **`gemini-4-hydrogen`** (`google-genai` SDK, structured JSON output, `thinking_level="medium"`), deterministic Python financial verification, and 1:1 WhatsApp flash-sale poster creation with **`gemini-nano-banana-2.1`**.
 
 ---
