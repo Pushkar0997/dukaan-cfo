@@ -1,47 +1,207 @@
 @import "tailwindcss";
 
-:root {
-  --surface-ground: #faf6ee;
-  --surface-card: #fffdf9;
-  --surface-recessed: #f2ece0;
-  --ink-primary: #1c1917;
-  --ink-secondary: #57534e;
-  --border-hairline: #e2d9c8;
-  --accent-saffron: #c84b17;
-  --accent-saffron-hover: #a83b0f;
-  --status-green: #15803d;
-  --status-red: #b91c1c;
-  --status-amber: #b45309;
+/*
+ * DukaanCFO design tokens — "Bahi-khata ledger" direction.
+ * Warm paper surfaces, graphite ink, one sindoor accent, red-pen for leaks,
+ * ledger green for money saved. Handwritten face used only for red-pen notes.
+ */
+@theme {
+  --color-paper: #f3eee4;
+  --color-card: #fffcf6;
+  --color-sunk: #ebe4d6;
+  --color-line: #dcd2bf;
+  --color-line-strong: #c4b69c;
+
+  --color-ink: #1d1a16;
+  --color-ink-2: #565047;
+  --color-ink-3: #6f665a;
+
+  --color-accent: #c2410c;
+  --color-accent-strong: #9a3412;
+  --color-accent-wash: #fbe9df;
+
+  --color-leak: #b42318;
+  --color-leak-wash: #fbeae7;
+  --color-save: #146c3b;
+  --color-save-strong: #0f5530;
+  --color-save-wash: #e5f1e8;
+  --color-warn: #965a06;
+  --color-warn-wash: #faf0da;
+
   --font-display: "Fraunces", Georgia, Cambria, serif;
-  --font-body: "Plus Jakarta Sans", "Segoe UI", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Devanagari", "Segoe UI", system-ui, sans-serif;
   --font-mono: "JetBrains Mono", Consolas, monospace;
+  --font-hand: "Kalam", "Segoe Print", cursive;
+}
+
+:root {
+  color-scheme: light;
+  accent-color: var(--color-accent);
+}
+
+html {
+  scrollbar-gutter: stable;
 }
 
 body {
-  font-family: var(--font-body);
-  background-color: var(--surface-ground);
-  color: var(--ink-primary);
+  font-family: var(--font-sans);
+  background-color: var(--color-paper);
+  color: var(--color-ink);
   line-height: 1.55;
   overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
 }
 
-.font-display {
-  font-family: var(--font-display);
+::selection {
+  background: #f6d2bf;
+  color: var(--color-ink);
 }
 
-.font-mono-num {
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.num {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
 }
 
-.ledger-card {
-  background-color: var(--surface-card);
-  border: 1px solid var(--border-hairline);
+.eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-3);
 }
 
-.ledger-recessed {
-  background-color: var(--surface-recessed);
-  border: 1px solid var(--border-hairline);
+.surface {
+  background-color: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 14px;
+}
+
+/* Ruled ledger paper: faint horizontal rules behind the results receipt */
+.ruled {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent 43px,
+    rgba(196, 182, 156, 0.35) 43px,
+    rgba(196, 182, 156, 0.35) 44px
+  );
+}
+
+/* Rubber-stamp verdict mark */
+.stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 2px solid currentColor;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  transform: rotate(-3deg);
+  mix-blend-mode: multiply;
+}
+
+.hand {
+  font-family: var(--font-hand);
+  font-weight: 700;
+}
+
+/* Scan line sweeping over the bill while Gemini reads it */
+.scan-frame {
+  position: relative;
+  overflow: hidden;
+}
+.scan-frame::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 18%;
+  background: linear-gradient(to bottom, rgba(194, 65, 12, 0), rgba(194, 65, 12, 0.16) 70%, rgba(194, 65, 12, 0.55));
+  border-bottom: 2px solid var(--color-accent);
+  animation: scan 2.4s ease-in-out infinite alternate;
+}
+@keyframes scan {
+  from {
+    transform: translateY(-100%);
+  }
+  to {
+    transform: translateY(560%);
+  }
+}
+
+.rise {
+  animation: rise 360ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Native <dialog> side sheet */
+dialog.sheet {
+  margin: 0 0 0 auto;
+  height: 100dvh;
+  max-height: 100dvh;
+  width: min(520px, 100vw);
+  max-width: 100vw;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid var(--color-line);
+  background: var(--color-card);
+  color: var(--color-ink);
+}
+dialog.sheet[open] {
+  animation: sheet-in 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+dialog.sheet:modal {
+  overscroll-behavior: contain;
+}
+dialog.sheet::backdrop {
+  background: rgba(29, 26, 22, 0.38);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+@keyframes sheet-in {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+/* Toasts render in the top layer via popover="manual" */
+.toast[popover] {
+  inset: auto 16px 16px auto;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  overflow: visible;
+}
+
+@media (max-width: 639px) {
+  .toast[popover] {
+    inset: auto 12px 12px 12px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -49,6 +209,10 @@ body {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  .scan-frame::after {
+    display: none;
   }
 }

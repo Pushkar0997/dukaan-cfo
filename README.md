@@ -3,9 +3,9 @@
 **Voice & Vision Margin-Leak Agent for Pune's Neighborhood Merchants**  
 *Build with Gemini: Pune Metro Edition (December 5, 2026) — Track: Local Business and Creator Tools*
 
-> **Live Deployment (Google Cloud Run · Mumbai `asia-south1`):**  
-> **https://dukaan-cfo-718011761108.asia-south1.run.app**  
-> *(No login required — opens directly into the live multimodal workspace with 1-click Pune sample supplier slips.)*
+> **Live Frontend Hosting (Firebase Hosting · Google Free Spark Tier):**  
+> **https://dukaan-cfo-pune.web.app**  
+> *(Note: The original hackathon Cloud Run billing credit expired after Dec 5. Firebase Hosting Spark serves the full React SPA at `$0`; pair with `VITE_API_BASE_URL` or deploy the full-stack Python + React app free on Vercel/Render using [`vercel.json`](vercel.json) / [`render.yaml`](render.yaml) for live `gemini-4-hydrogen` inference.)*
 
 ---
 
@@ -13,7 +13,7 @@
 
 Test the live app on your phone or laptop in three taps — **zero login, zero faked JSON**:
 
-1. **Open the live app:** [https://dukaan-cfo-718011761108.asia-south1.run.app](https://dukaan-cfo-718011761108.asia-south1.run.app)
+1. **Open the live frontend:** [https://dukaan-cfo-pune.web.app](https://dukaan-cfo-pune.web.app) *(or run locally / on Vercel/Render for full live Gemini API backend)*
 2. **Tap any preset in the `1-Click Live Sample Bills` bar** (e.g., *Sample 1: Baner Kirana Bill*):
    - Fetches a real handwritten-style Pune supplier cash-memo PNG (`/samples/sample-1-baner-kirana.png`) and submits it live to `POST /api/v1/analyze-slip`.
    - **`gemini-4-hydrogen`** reads all 5 line items + context note in one native multimodal pass, and Python deterministically catches **`₹410`** in silent distributor overcharges (`+14.1%` Fortune Sunflower Oil, `+14.8%` Toor Dal, `+4.9%` Amul Butter) and projects **`₹1,640/month`** in savings.
@@ -182,9 +182,23 @@ npm --prefix frontend run build
 
 ---
 
-## Deploy to Google Cloud Run (`asia-south1`)
+## Deploy on Free Tier (Firebase Hosting / Vercel / Render)
 
-Deployed live on **Google Cloud Run** (`https://dukaan-cfo-718011761108.asia-south1.run.app`) with scale-to-zero cost caps (`--min-instances 0`, `--max-instances 2`, `512Mi` RAM, `1` vCPU):
+### 1. Firebase Hosting (Google Spark Free Tier — Static SPA)
+Live at **https://dukaan-cfo-pune.web.app** via [`firebase.json`](firebase.json) & [`.firebaserc`](.firebaserc):
+
+```powershell
+npm --prefix frontend run build
+npx -y firebase-tools@latest deploy --only hosting --project dukaan-cfo-pune
+```
+
+*(Optionally set `VITE_API_BASE_URL=https://your-backend-url` before `npm --prefix frontend run build` to connect a live Python backend.)*
+
+### 2. Full-Stack Python + React Free Tier (Vercel / Render)
+- **Vercel (Hobby `$0`, no card):** [`vercel.json`](vercel.json) + [`api/index.py`](api/index.py) + [`requirements.txt`](requirements.txt) — set `GEMINI_API_KEY` in Vercel Environment Variables.
+- **Render (Free Docker Web Service):** [`render.yaml`](render.yaml) — set `GEMINI_API_KEY` in Render Environment Variables.
+
+### 3. Google Cloud Run (When Billing Account is Active)
 
 ```powershell
 # PowerShell (Windows)
